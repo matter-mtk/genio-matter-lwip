@@ -64,7 +64,7 @@
 #include "lwip/def.h"
 #include "lwip/udp.h"
 #include "lwip/dns.h"
-
+#include "lwip/timeouts.h"
 #include <string.h>
 
 #ifdef LWIP_HOOK_FILENAME
@@ -133,6 +133,7 @@ static u8_t dhcp6_pcb_refcount;
 
 /* receive, unfold, parse and free incoming messages */
 static void dhcp6_recv(void *arg, struct udp_pcb *pcb, struct pbuf *p, const ip_addr_t *addr, u16_t port);
+void dhcp6_tmr(void);  //MTK added
 
 /** Ensure DHCP PCB is allocated and bound */
 static err_t
@@ -492,6 +493,7 @@ dhcp6_information_request(struct netif *netif, struct dhcp6 *dhcp6)
   }
   msecs = (u16_t)((dhcp6->tries < 6 ? 1 << dhcp6->tries : 60) * 1000);
   dhcp6->request_timeout = (u16_t)((msecs + DHCP6_TIMER_MSECS - 1) / DHCP6_TIMER_MSECS);
+  sys_timeouts_set_timer_enable(TRUE, dhcp6_tmr);  //MTK added
   LWIP_DEBUGF(DHCP6_DEBUG | LWIP_DBG_TRACE | LWIP_DBG_STATE, ("dhcp6_information_request(): set request timeout %"U16_F" msecs\n", msecs));
 }
 
@@ -799,11 +801,13 @@ void
 dhcp6_tmr(void)
 {
   struct netif *netif;
+  int running_netif_cnt = 0;  //MTK added
   /* loop through netif's */
   NETIF_FOREACH(netif) {
     struct dhcp6 *dhcp6 = netif_dhcp6_data(netif);
     /* only act on DHCPv6 configured interfaces */
     if (dhcp6 != NULL) {
+      running_netif_cnt ++;  //MTK added
       /* timer is active (non zero), and is about to trigger now */
       if (dhcp6->request_timeout > 1) {
         dhcp6->request_timeout--;
@@ -814,7 +818,15 @@ dhcp6_tmr(void)
         /* this client's request timeout triggered */
         dhcp6_timeout(netif, dhcp6);
       }
+      else {
+        running_netif_cnt --;  //MTK added
+      }
     }
+  }
+
+  //MTK added
+  if (running_netif_cnt <= 0) {
+    sys_timeouts_set_timer_enable(FALSE, dhcp6_tmr);
   }
 }
 

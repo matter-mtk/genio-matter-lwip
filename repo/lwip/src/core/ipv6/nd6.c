@@ -62,6 +62,7 @@
 #include "lwip/ip.h"
 #include "lwip/stats.h"
 #include "lwip/dns.h"
+#include "lwip/timeouts.h"
 
 #include <string.h>
 
@@ -290,6 +291,7 @@ nd6_input(struct pbuf *p, struct netif *inp)
   s8_t i;
   s16_t dest_idx;
 
+  sys_timeouts_set_timer_enable(TRUE, nd6_tmr);  //MTK added
   ND6_STATS_INC(nd6.recv);
 
   msg_type = *((u8_t *)p->payload);
@@ -960,9 +962,14 @@ nd6_tmr(void)
 {
   s8_t i;
   struct netif *netif;
+  char need_tmr = 0;    //MTK added
 
   /* Process neighbor entries. */
   for (i = 0; i < LWIP_ND6_NUM_NEIGHBORS; i++) {
+    //MTK added
+    if (neighbor_cache[i].state > ND6_NO_ENTRY) {
+      need_tmr = 1;
+    }
     switch (neighbor_cache[i].state) {
     case ND6_INCOMPLETE:
       if ((neighbor_cache[i].counter.probes_sent >= LWIP_ND6_MAX_MULTICAST_SOLICIT) &&
@@ -1026,6 +1033,7 @@ nd6_tmr(void)
   /* Process router entries. */
   for (i = 0; i < LWIP_ND6_NUM_ROUTERS; i++) {
     if (default_router_list[i].neighbor_entry != NULL) {
+      need_tmr = 1;  //MTK added
       /* Active entry. */
       if (default_router_list[i].invalidation_timer <= ND6_TMR_INTERVAL / 1000) {
         /* No more than 1 second remaining. Clear this entry. Also clear any of
@@ -1050,6 +1058,7 @@ nd6_tmr(void)
   /* Process prefix entries. */
   for (i = 0; i < LWIP_ND6_NUM_PREFIXES; i++) {
     if (prefix_list[i].netif != NULL) {
+      need_tmr = 1;  //MTK added
       if (prefix_list[i].invalidation_timer <= ND6_TMR_INTERVAL / 1000) {
         /* Entry timed out, remove it */
         prefix_list[i].invalidation_timer = 0;
@@ -1083,6 +1092,7 @@ nd6_tmr(void)
       if (!ip6_addr_isinvalid(addr_state) &&
           !netif_ip6_addr_isstatic(netif, i)) {
         u32_t life = netif_ip6_addr_valid_life(netif, i);
+        need_tmr = 1;  //MTK added
         if (life <= ND6_TMR_INTERVAL / 1000) {
           /* The address has expired. */
           netif_ip6_addr_set_valid_life(netif, i, 0);
@@ -1125,6 +1135,7 @@ nd6_tmr(void)
           }
 #endif /* LWIP_IPV6_ADDRESS_LIFETIMES */
           netif_ip6_addr_set_state(netif, i, addr_state);
+          need_tmr = 1;  //MTK added
         } else if (netif_is_up(netif) && netif_is_link_up(netif)) {
           /* tentative: set next state by increasing by one */
           netif_ip6_addr_set_state(netif, i, addr_state + 1);
@@ -1133,6 +1144,7 @@ nd6_tmr(void)
            * because as it is, we only consider multicast replies for DAD. */
           nd6_send_ns(netif, netif_ip6_addr(netif, i),
             ND6_SEND_FLAG_MULTICAST_DEST | ND6_SEND_FLAG_ANY_SRC);
+          need_tmr = 1;  //MTK added
         }
       }
     }
@@ -1155,7 +1167,21 @@ nd6_tmr(void)
   } else {
     nd6_tmr_rs_reduction--;
   }
+  //MTK added
+  NETIF_FOREACH(netif) {
+    if ((netif->rs_count > 0) && netif_is_up(netif) &&
+          netif_is_link_up(netif) &&
+          !ip6_addr_isinvalid(netif_ip6_addr_state(netif, 0)) &&
+          !ip6_addr_isduplicated(netif_ip6_addr_state(netif, 0))) {
+        need_tmr = 1;
+    }
+  }
 #endif /* LWIP_IPV6_SEND_ROUTER_SOLICIT */
+
+  //MTK added
+  if (need_tmr == 0) {
+    sys_timeouts_set_timer_enable(FALSE, nd6_tmr);
+  }
 
 }
 
@@ -2266,6 +2292,7 @@ nd6_get_next_hop_addr_or_queue(struct netif *netif, struct pbuf *q, const ip6_ad
     /* failed to get a next hop neighbor record. */
     return i;
   }
+  sys_timeouts_set_timer_enable(TRUE, nd6_tmr);  //MTK added
 
   /* Now that we have a destination record, send or queue the packet. */
   if (neighbor_cache[i].state == ND6_STALE) {
@@ -2301,6 +2328,7 @@ nd6_get_destination_mtu(const ip6_addr_t *ip6addr, struct netif *netif)
 {
   s16_t i;
 
+  sys_timeouts_set_timer_enable(TRUE, nd6_tmr);  //MTK added
   i = nd6_find_destination_cache_entry(ip6addr);
   if (i >= 0) {
     if (destination_cache[i].pmtu > 0) {
@@ -2362,6 +2390,7 @@ nd6_reachability_hint(const ip6_addr_t *ip6addr)
   /* Set reachability state. */
   neighbor_cache[i].state = ND6_REACHABLE;
   neighbor_cache[i].counter.reachable_time = reachable_time;
+  sys_timeouts_set_timer_enable(TRUE, nd6_tmr);  //MTK added
 }
 #endif /* LWIP_ND6_TCP_REACHABILITY_HINTS */
 
@@ -2430,6 +2459,7 @@ nd6_adjust_mld_membership(struct netif *netif, s8_t addr_idx, u8_t new_state)
       mld6_leavegroup_netif(netif, &multicast_address);
     }
   }
+  sys_timeouts_set_timer_enable(TRUE, nd6_tmr);  //MTK added
 }
 #endif /* LWIP_IPV6_MLD */
 
@@ -2441,6 +2471,7 @@ nd6_restart_netif(struct netif *netif)
   /* Send Router Solicitation messages (see RFC 4861, ch. 6.3.7). */
   netif->rs_count = LWIP_ND6_MAX_MULTICAST_SOLICIT;
 #endif /* LWIP_IPV6_SEND_ROUTER_SOLICIT */
+  sys_timeouts_set_timer_enable(TRUE, nd6_tmr);  //MTK added
 }
 
 #endif /* LWIP_IPV6 */

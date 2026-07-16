@@ -93,7 +93,7 @@ Steve Reynolds
 #include "lwip/netif.h"
 #include "lwip/stats.h"
 #include "lwip/prot/igmp.h"
-
+#include "lwip/timeouts.h"
 #include <string.h>
 
 static struct igmp_group *igmp_lookup_group(struct netif *ifp, const ip4_addr_t *addr);
@@ -641,12 +641,16 @@ void
 igmp_tmr(void)
 {
   struct netif *netif;
+  /* MTK add */
+  int running_netif_cnt = 0;
 
   NETIF_FOREACH(netif) {
     struct igmp_group *group = netif_igmp_data(netif);
 
     while (group != NULL) {
       if (group->timer > 0) {
+        /* MTK add */
+        running_netif_cnt++;
         group->timer--;
         if (group->timer == 0) {
           igmp_timeout(netif, group);
@@ -654,6 +658,10 @@ igmp_tmr(void)
       }
       group = group->next;
     }
+  }
+  /* MTK add */
+  if (running_netif_cnt <= 0) {
+    sys_timeouts_set_timer_enable(FALSE, igmp_tmr);
   }
 }
 
@@ -701,6 +709,8 @@ igmp_start_timer(struct igmp_group *group, u8_t max_time)
   if (group->timer == 0) {
     group->timer = 1;
   }
+  /* MTK add */
+  sys_timeouts_set_timer_enable(TRUE, igmp_tmr);
 }
 
 /**

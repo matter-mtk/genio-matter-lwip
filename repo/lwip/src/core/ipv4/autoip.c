@@ -67,7 +67,7 @@
 #include "lwip/autoip.h"
 #include "lwip/etharp.h"
 #include "lwip/prot/autoip.h"
-
+#include "lwip/timeouts.h"
 #include <string.h>
 
 /** Pseudo random macro based on netif informations.
@@ -291,6 +291,8 @@ autoip_start(struct netif *netif)
 
   autoip_create_addr(netif, &(autoip->llipaddr));
   autoip_start_probing(netif);
+  /* MTK add */
+  sys_timeouts_set_timer_enable(TRUE, autoip_tmr);
 
   return result;
 }
@@ -367,11 +369,15 @@ void
 autoip_tmr(void)
 {
   struct netif *netif;
+  /* MTK add */
+  int running_netif_cnt = 0;
   /* loop through netif's */
   NETIF_FOREACH(netif) {
     struct autoip *autoip = netif_autoip_data(netif);
     /* only act on AutoIP configured interfaces */
     if (autoip != NULL) {
+      /* MTK add */
+      running_netif_cnt++;
       if (autoip->lastconflict > 0) {
         autoip->lastconflict--;
       }
@@ -440,6 +446,10 @@ autoip_tmr(void)
           break;
       }
     }
+  }
+  /* MTK add */
+  if (running_netif_cnt <= 0) {
+    sys_timeouts_set_timer_enable(FALSE, autoip_tmr);
   }
 }
 

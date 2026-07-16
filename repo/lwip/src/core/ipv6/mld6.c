@@ -66,6 +66,7 @@
 #include "lwip/netif.h"
 #include "lwip/memp.h"
 #include "lwip/stats.h"
+#include "lwip/timeouts.h"
 
 #include <string.h>
 
@@ -496,12 +497,14 @@ void
 mld6_tmr(void)
 {
   struct netif *netif;
+  char tmr_needed = 0;  //MTK added
 
   NETIF_FOREACH(netif) {
     struct mld_group *group = netif_mld6_data(netif);
 
     while (group != NULL) {
       if (group->timer > 0) {
+        tmr_needed = 1;  //MTK added
         group->timer--;
         if (group->timer == 0) {
           /* If the state is MLD6_GROUP_DELAYING_MEMBER then we send a report for this group */
@@ -514,6 +517,11 @@ mld6_tmr(void)
       }
       group = group->next;
     }
+  }
+
+  //MTK added
+  if (tmr_needed == 0) {
+    sys_timeouts_set_timer_enable(FALSE, mld6_tmr);
   }
 }
 
@@ -547,6 +555,7 @@ mld6_delayed_report(struct mld_group *group, u16_t maxresp_in)
       ((group->timer == 0) || (maxresp < group->timer)))) {
     group->timer = maxresp;
     group->group_state = MLD6_GROUP_DELAYING_MEMBER;
+    sys_timeouts_set_timer_enable(TRUE, mld6_tmr);  //MTK added
   }
 }
 

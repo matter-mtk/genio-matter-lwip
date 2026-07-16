@@ -49,6 +49,7 @@
 #include "lwip/pbuf.h"
 #include "lwip/memp.h"
 #include "lwip/stats.h"
+#include "lwip/timeouts.h"
 
 #include <string.h>
 
@@ -120,6 +121,13 @@ ip6_reass_tmr(void)
 #endif /* !IPV6_FRAG_COPYHEADER */
 
   r = reassdatagrams;
+
+  //MTK added
+  if (r != NULL) {
+    sys_timeouts_set_timer_enable(TRUE, ip6_reass_tmr);
+  } else {
+    sys_timeouts_set_timer_enable(FALSE, ip6_reass_tmr);
+  }
   while (r != NULL) {
     /* Decrement the timer. Once it reaches 0,
      * clean up the incomplete fragment assembly */
@@ -382,6 +390,7 @@ ip6_reass(struct pbuf *p)
 
     /* copy the nexth field */
     ipr->nexth = frag_hdr->_nexth;
+    sys_timeouts_set_timer_enable(TRUE, ip6_reass_tmr);  //MTK added
   }
 
   /* Check if we are allowed to enqueue more datagrams. */
